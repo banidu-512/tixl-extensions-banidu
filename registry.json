@@ -10,6 +10,109 @@
       "kind": "source",
       "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/Template",
       "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/Template/extension.json"
+    },
+    {
+      "id": "banidu.Assimp",
+      "title": "Assimp Import/Export",
+      "description": "Import and export meshes and scenes with the Assimp library - 50+ model formats (FBX, OBJ, glTF, STL, COLLADA...), with isolated-process loading so a broken file cannot take the editor down, and a guided round-trip example.",
+      "author": "banidu-512",
+      "licence": "MIT",
+      "kind": "source",
+      "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/Assimp",
+      "platforms": [
+        "win-x64",
+        "linux-x64",
+        "osx-arm64"
+      ],
+      "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/Assimp/extension.json"
+    },
+    {
+      "id": "banidu.DepthAnything",
+      "title": "DepthAnything V3",
+      "description": "DepthAnything V3 monocular depth estimation and depth effects (normals, parallax, PTZ room scan) on CUDA/TensorRT via ONNX Runtime, with guided examples.",
+      "author": "banidu-512",
+      "licence": "MIT",
+      "kind": "source",
+      "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/DepthAnything",
+      "platforms": [
+        "win-x64",
+        "linux-x64"
+      ],
+      "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/DepthAnything/extension.json"
+    },
+    {
+      "id": "banidu.Mediapipe",
+      "title": "MediaPipe",
+      "description": "Face, hand, pose and object tracking and image segmentation from video (MediaPipe), with guided example compositions.",
+      "author": "banidu-512",
+      "licence": "MIT AND Apache-2.0",
+      "kind": "source",
+      "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/Mediapipe",
+      "platforms": [
+        "win-x64",
+        "linux-x64",
+        "osx-arm64"
+      ],
+      "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/Mediapipe/extension.json"
+    },
+    {
+      "id": "banidu.Omt",
+      "title": "Open Media Transport (OMT)",
+      "description": "Move video between machines with Open Media Transport (OMT): [OmtInput] and [OmtOutput] discover each other via DNS-SD.",
+      "author": "banidu-512",
+      "licence": "MIT",
+      "kind": "source",
+      "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/Omt",
+      "platforms": [
+        "win-x64",
+        "linux-x64",
+        "osx-arm64"
+      ],
+      "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/Omt/extension.json"
+    },
+    {
+      "id": "banidu.Physics",
+      "title": "Physics (BepuPhysics)",
+      "description": "Rigid body simulation powered by BepuPhysics: [PhysicsWorld], [RigidBody], forces, joints and collision geometry, with guided example compositions.",
+      "author": "banidu-512",
+      "licence": "MIT",
+      "kind": "source",
+      "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/Physics",
+      "platforms": [
+        "win-x64",
+        "linux-x64",
+        "osx-arm64"
+      ],
+      "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/Physics/extension.json"
+    },
+    {
+      "id": "banidu.StreamDiffusion",
+      "title": "StreamDiffusion V2",
+      "description": "StreamDiffusion V2 real-time image-to-image and video restyling on CUDA/TensorRT via ONNX Runtime, with guided examples.",
+      "author": "banidu-512",
+      "licence": "MIT",
+      "kind": "source",
+      "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/StreamDiffusion",
+      "platforms": [
+        "win-x64",
+        "linux-x64"
+      ],
+      "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/StreamDiffusion/extension.json"
+    },
+    {
+      "id": "banidu.Volume",
+      "title": "Volume (OpenVDB / NanoVDB)",
+      "description": "Sparse OpenVDB/NanoVDB volumes: load and save .vdb files, generate, combine and convert volumes, and render NanoVDB clouds, smoke and fire, with guided examples.",
+      "author": "banidu-512",
+      "licence": "MIT",
+      "kind": "source",
+      "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/Volume",
+      "platforms": [
+        "win-x64",
+        "linux-x64",
+        "osx-arm64"
+      ],
+      "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/Volume/extension.json"
     }
   ]
 }
