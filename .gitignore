@@ -12,3 +12,6 @@ Render/
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Packed extension nupkgs
+dist/
