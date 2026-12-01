@@ -1,4 +1,13 @@
 {
   "id": "banidu.Physics",
-  "versions": []
+  "versions": [
+    {
+      "version": "1.0.0",
+      "minTixlVersion": "4.4.0.17",
+      "url": "https://github.com/banidu-512/tixl-extensions-banidu/releases/download/Physics-v1.0.0/banidu.Physics.1.0.0.nupkg",
+      "size": 159907,
+      "sha256": "eee0ce42b84d5b0fbf70b5a10447d2b0e490e30d07dc0c80347be6a2ad001a3e",
+      "published": "2026-12-01"
+    }
+  ]
 }
