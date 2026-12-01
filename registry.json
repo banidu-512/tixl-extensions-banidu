@@ -1,0 +1,15 @@
+{
+  "formatVersion": 1,
+  "extensions": [
+    {
+      "id": "banidu.Template",
+      "title": "Template extension",
+      "description": "A starting point for a TiXL extension project: one operator, the generated build layout and an extension.json for the registry.",
+      "author": "banidu-512",
+      "licence": "MIT",
+      "kind": "source",
+      "source": "https://github.com/banidu-512/tixl-extensions-banidu/tree/main/Template",
+      "track": "https://raw.githubusercontent.com/banidu-512/tixl-extensions-banidu/main/Template/extension.json"
+    }
+  ]
+}

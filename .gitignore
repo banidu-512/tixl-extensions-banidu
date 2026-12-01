@@ -1,0 +1,14 @@
+# TiXL build outputs (see Directory.Build.props)
+.temp/
+bin/
+obj/
+Export/
+
+# Editor-owned per-project files
+Screenshots/
+Render/
+*.user
+
+# OS noise
+.DS_Store
+Thumbs.db
