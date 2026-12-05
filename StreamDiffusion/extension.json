@@ -16,6 +16,14 @@
       "size": 307200,
       "sha256": "4f75092f227a57c36e0e5ebf21438f6aa759cfcdab708a53522ee101bcee125c",
       "published": "2026-12-05"
+    },
+    {
+      "version": "1.0.2",
+      "minTixlVersion": "4.4.0.17",
+      "url": "https://github.com/banidu-512/tixl-extensions-banidu/releases/download/StreamDiffusion-v1.0.2/banidu.StreamDiffusion.1.0.2.nupkg",
+      "size": 310138,
+      "sha256": "629a3eb1cf469058611537c4b975180b8382d9f5f482badfbc66a2962a0e4cd2",
+      "published": "2026-12-06"
     }
   ]
 }
