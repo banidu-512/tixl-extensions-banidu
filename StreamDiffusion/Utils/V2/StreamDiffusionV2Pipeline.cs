@@ -231,6 +231,17 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
                     }
                 }
 
+                // The DiT engine for the largest batch is built here for the same reason as the decoder's:
+                // building it at the first prime (with the weights and KV caches resident, mid-stream) both
+                // stalls the first frame for seconds and is where an on-demand engine build crashed the
+                // CUDA context outright. A failed build falls back to CUDA through the usual path.
+                if (provider == ExecutionProvider.TensorRt && !WarmUpDiTEngine())
+                {
+                    Log.Warning("[StreamDiffusion] V2 DiT: the TensorRT engine could not be built during initialization - retrying the pipeline on CUDA.");
+                    DisposeSessions();
+                    return Initialize(modelDirectory, deviceId, ExecutionProvider.Cuda);
+                }
+
                 return true;
             }
             catch (Exception ex)
@@ -469,6 +480,90 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
                         $"({ex.Message.Split('\n')[0].Trim()})");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Runs the DiT once with zero inputs at the largest batch so its TensorRT engine is built during
+    /// initialization, while the card is still mostly empty — the same contract as the decoder and the
+    /// zero-cache probes. Without this the engine builds at the first prime, with the weights and the KV
+    /// caches resident; that build stalls the first frame for seconds and is where the on-demand build
+    /// crashed the CUDA context outright. Every input is discarded; this runs before the first prime, so
+    /// pipeline state is untouched. Returns false when the engine cannot be built, so the caller can put
+    /// the pipeline on CUDA right away rather than failing mid-stream.
+    /// </summary>
+    private bool WarmUpDiTEngine()
+    {
+        if (_dit == null || _dit.ProviderLabel != "TensorRT" || _latentLength <= 0)
+            return true;
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var batch = DenoisingTimesteps.Length;
+        var cacheTokens = _cacheFrames * _tokensPerFrame;
+        var crossShape = new long[] { _layers, 1, TextLength, _heads, _headDim };
+
+        var kCache = RunKvZeros(CacheShape(batch));
+        try
+        {
+            var vCache = RunKvZeros(CacheShape(batch));
+            try
+            {
+                var crossK = RunKvZeros(crossShape);
+                try
+                {
+                    var crossV = RunKvZeros(crossShape);
+                    try
+                    {
+                        var latents = new float[batch * _latentLength];
+                        var scalars = new float[batch];
+                        var positions = new long[batch];
+                        var mask = new float[batch * cacheTokens];
+                        var slots = new long[batch];
+
+                        using var latentValue = OrtValue.CreateTensorValueFromMemory(latents, new long[] { batch, LatentChannels, _latentHeight, _latentWidth });
+                        using var timestepValue = OrtValue.CreateTensorValueFromMemory(scalars, new long[] { batch });
+                        using var sigmaValue = OrtValue.CreateTensorValueFromMemory(scalars, new long[] { batch });
+                        using var positionValue = OrtValue.CreateTensorValueFromMemory(positions, new long[] { batch });
+                        using var maskValue = OrtValue.CreateTensorValueFromMemory(mask, new long[] { batch, cacheTokens });
+                        using var slotValue = OrtValue.CreateTensorValueFromMemory(slots, new long[] { batch });
+
+                        using var binding = _dit.CreateIoBinder();
+                        binding.BindInput("latent", latentValue);
+                        binding.BindInput("timestep", timestepValue);
+                        binding.BindInput("sigma", sigmaValue);
+                        binding.BindInput("frame_pos", positionValue);
+                        binding.BindInput("k_cache", kCache[0]);
+                        binding.BindInput("v_cache", vCache[0]);
+                        binding.BindInput("cache_mask", maskValue);
+                        binding.BindInput("slot", slotValue);
+                        binding.BindInput("cross_k", crossK[0]);
+                        binding.BindInput("cross_v", crossV[0]);
+                        binding.BindOutputToDevice("x0", OrtMemoryInfo.DefaultInstance);
+                        _dit.RunBound(binding);
+                        binding.SynchronizeBoundOutputs();
+                    }
+                    finally
+                    {
+                        crossV.Dispose();
+                    }
+                }
+                finally
+                {
+                    crossK.Dispose();
+                }
+            }
+            finally
+            {
+                vCache.Dispose();
+            }
+        }
+        finally
+        {
+            kCache.Dispose();
+        }
+
+        Log.Info($"[StreamDiffusion] V2 DiT: TensorRT engine ready after {stopwatch.ElapsedMilliseconds} ms " +
+                 "(built during initialization, cached in trt_cache)");
+        return true;
     }
 
     /// <summary>Appends a frame to the encoder window and returns the RMS change against the previous frame in [-1, 1] units.</summary>
