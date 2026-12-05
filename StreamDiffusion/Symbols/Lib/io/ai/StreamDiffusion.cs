@@ -119,12 +119,13 @@ public sealed class StreamDiffusion : Instance<StreamDiffusion>, IStatusProvider
     public readonly InputSlot<float> Strength = new(0.8f);
 
     /// <summary>
-    /// The pipelined V2 stream denoises its four timesteps (700/500/400/200) across the batch, so the
-    /// batch IS the refinement pyramid: fewer steps means the stream never reaches the coarse-to-fine
-    /// stages and the frames stay under-denoised. 4 runs the full schedule the model was built for.
+    /// How many timesteps the stream pipelines across the batch. 1 (default) runs a single timestep that
+    /// tracks the input stably and is the fastest; 2-4 add a timestep pyramid whose recursion drifts
+    /// within ~15 s of streaming - the frames then wander into hallucinated content (the "blocky mosaic").
+    /// Keep 1 unless a short take benefits from the pyramid's extra detail.
     /// </summary>
     [Input(Guid = "D0E1F2A3-B4C5-6789-3456-890123456789")]
-    public readonly InputSlot<int> Steps = new(4);
+    public readonly InputSlot<int> Steps = new(1);
 
     [Input(Guid = "E2F3A4B5-C6D7-8901-2345-678901234567", MappedType = typeof(ResizeModeOptions))]
     public readonly InputSlot<int> ResizeMode = new(0);
@@ -164,16 +165,20 @@ public sealed class StreamDiffusion : Instance<StreamDiffusion>, IStatusProvider
     [Input(Guid = "B7C8D9E0-F1A2-3456-7890-123456789012")]
     public readonly InputSlot<bool> FastDecode = new();
 
+    /// <summary>
+    /// Blends each input frame with the previous one before encoding: calms the per-frame sensor and
+    /// compression churn of webcam/RTSP sources at the cost of motion responsiveness. Off by default -
+    /// raise it for noisy sources whose output flickers or sways. Scene cuts bypass the blend.
+    /// </summary>
+    [Input(Guid = "8E4F2A1B-9C3D-4E5F-A6B7-8D9E0F1A2B3C")]
+    public readonly InputSlot<float> InputSmoothing = new(0f);
+
     [Input(Guid = "B4C5D6E7-F8A9-0123-7890-234567890123")]
     public readonly InputSlot<bool> TriggerGenerate = new();
 
     [Input(Guid = "C5D6E7F8-A9B0-1234-8901-345678901234")]
     public readonly InputSlot<bool> AutoGenerate = new();
 
-    /// <summary>
-    /// Momentarily true to drop the rolling KV cache and re-prime the stream from the next input frame -
-    /// useful on scene cuts or when the style drifts over a long take.
-    /// </summary>
     /// <summary>
     /// Momentarily true to drop the rolling KV cache and re-prime the stream from the next input frame -
     /// useful on scene cuts or when the style drifts over a long take.
@@ -386,6 +391,7 @@ public sealed class StreamDiffusion : Instance<StreamDiffusion>, IStatusProvider
             var autoGenerate = AutoGenerate.GetValue(context);
             var debug = Debug.GetValue(context);
             var fastDecode = FastDecode.GetValue(context);
+            var inputSmoothing = InputSmoothing.GetValue(context);
             var feedback = Math.Clamp(Feedback.GetValue(context), 0f, 1f);
             var matchInputAspect = MatchInputAspect.GetValue(context);
 
@@ -430,6 +436,7 @@ public sealed class StreamDiffusion : Instance<StreamDiffusion>, IStatusProvider
             {
                 pipeline.VerboseLogging = debug;
                 pipeline.FastDecodeEnabled = fastDecode;
+                pipeline.InputSmoothing = inputSmoothing;
             }
 
             // Re-init trigger: inputs changed OR worker died. A failed initialization is only retried after the

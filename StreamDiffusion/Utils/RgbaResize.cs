@@ -70,6 +70,13 @@ internal static class RgbaResize
 
     private static byte[] ResizeRgbaStretch(byte[] rgbaInput, int inputWidth, int inputHeight, int width, int height)
     {
+        // A 2-tap bilinear undersamples large downscales: everything between its two taps - webcam/RTSP
+        // sensor and compression noise especially - aliases into low-frequency block structure that the
+        // diffusion model escalates into a mosaic. An area average lets every source pixel of the footprint
+        // contribute, so noise averages out instead of aliasing.
+        if (inputWidth > 1.5f * width || inputHeight > 1.5f * height)
+            return ResizeRgbaArea(rgbaInput, inputWidth, inputHeight, width, height);
+
         var output = new byte[width * height * 4];
         float scaleX = (float)inputWidth / width;
         float scaleY = (float)inputHeight / height;
@@ -105,6 +112,65 @@ internal static class RgbaResize
 
                     output[dstIdx + c] = (byte)Math.Clamp(val, 0, 255);
                 }
+            }
+        });
+
+        return output;
+    }
+
+    /// <summary>Area-average resample: each output pixel integrates over its full source footprint with
+    /// fractional weights at the edges. Only used when downscaling by more than ~1.5x per axis, where a
+    /// 2-tap bilinear would skip most of the source.</summary>
+    private static byte[] ResizeRgbaArea(byte[] rgbaInput, int inputWidth, int inputHeight, int width, int height)
+    {
+        var output = new byte[width * height * 4];
+        float scaleX = (float)inputWidth / width;
+        float scaleY = (float)inputHeight / height;
+
+        System.Threading.Tasks.Parallel.For(0, height, y =>
+        {
+            var yStart = y * scaleY;
+            var yEnd = (y + 1) * scaleY;
+            var iy0 = (int)yStart;
+            var iy1 = Math.Min((int)Math.Ceiling(yEnd), inputHeight);
+
+            for (var x = 0; x < width; x++)
+            {
+                var xStart = x * scaleX;
+                var xEnd = (x + 1) * scaleX;
+                var ix0 = (int)xStart;
+                var ix1 = Math.Min((int)Math.Ceiling(xEnd), inputWidth);
+
+                float acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, area = 0;
+                for (var sy = iy0; sy < iy1; sy++)
+                {
+                    var wy = Math.Min(yEnd, sy + 1) - Math.Max(yStart, sy);
+                    if (wy <= 0)
+                        continue;
+
+                    var rowOffset = sy * inputWidth;
+                    for (var sx = ix0; sx < ix1; sx++)
+                    {
+                        var wx = Math.Min(xEnd, sx + 1) - Math.Max(xStart, sx);
+                        if (wx <= 0)
+                            continue;
+
+                        var weight = wx * wy;
+                        var index = (rowOffset + sx) * 4;
+                        acc0 += rgbaInput[index] * weight;
+                        acc1 += rgbaInput[index + 1] * weight;
+                        acc2 += rgbaInput[index + 2] * weight;
+                        acc3 += rgbaInput[index + 3] * weight;
+                        area += weight;
+                    }
+                }
+
+                var inverse = 1f / area;
+                var dstIndex = (y * width + x) * 4;
+                output[dstIndex] = (byte)(acc0 * inverse + 0.5f);
+                output[dstIndex + 1] = (byte)(acc1 * inverse + 0.5f);
+                output[dstIndex + 2] = (byte)(acc2 * inverse + 0.5f);
+                output[dstIndex + 3] = (byte)(acc3 * inverse + 0.5f);
             }
         });
 

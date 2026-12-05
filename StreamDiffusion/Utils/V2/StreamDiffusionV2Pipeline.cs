@@ -55,6 +55,14 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
     /// </summary>
     public volatile bool FastDecodeEnabled;
 
+    /// <summary>
+    /// Blends each incoming frame with the previous one before it enters the encoder window: 0 keeps every
+    /// frame raw, 0.5 halves the per-frame sensor/H.264 noise of webcams and RTSP sources — the churn that
+    /// otherwise escalates into a blocky mosaic — at half the motion responsiveness. A scene cut (see
+    /// <see cref="PushFrame"/>) always bypasses the blend so cuts stay crisp.
+    /// </summary>
+    public volatile float InputSmoothing;
+
     public bool VerboseLogging
     {
         get => _verboseLogging;
@@ -329,6 +337,15 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
                 var finished = Step(clean, noiseScale, timestep);
                 LastDenoiseMs = stopwatch.Elapsed.TotalMilliseconds;
 
+                // Stream-health telemetry: how far the output latent strays from the freshly encoded input
+                // latent. A causal stream that tracks its input holds a correlation near 1; the timestep
+                // pyramid (Steps > 1) visibly decays here as its recursion drifts.
+                if (VerboseLogging && _frameCount % 60 == 0 && finished != null)
+                {
+                    var correlation = LatentCorrelation(clean, finished);
+                    Log.Info($"[StreamDiffusion] V2 latent corr={correlation:F3} rmsIn={Rms(clean):F3} rmsOut={Rms(finished):F3} noise={noiseScale:F2} frame={_frameCount}");
+                }
+
                 // Until the pipeline is full there is no denoised frame yet; the encoded input stands in so the output never goes blank
                 stopwatch.Restart();
                 stage = "decode";
@@ -601,6 +618,18 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
             }
 
             change = (float)Math.Sqrt(squared / Math.Max(1, samples));
+
+            // The smoothing is an exponential moving average against the previous (already blended) frame,
+            // so per-frame noise decays geometrically. Above the cut threshold the raw frame wins: blending
+            // a cut would smear the old scene across the new one for several frames.
+            var smoothing = Math.Clamp(InputSmoothing, 0f, 0.95f);
+            if (smoothing > 0f && change < 0.25f)
+            {
+                var keep = smoothing;
+                var accept = 1f - smoothing;
+                for (var index = 0; index < _frameLength; index++)
+                    frame[index] = frame[index] * accept + previous[index] * keep;
+            }
         }
         else
         {
@@ -1371,6 +1400,39 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
     /// <summary>[layers, batch, cacheFrames * tokensPerFrame, heads, headDim] - the KV cache shape Prime allocates.</summary>
     private long[] CacheShape(int batch)
         => [_layers, batch, (long)_cacheFrames * _tokensPerFrame, _heads, _headDim];
+
+    /// <summary>Pearson correlation and RMS of two latents - the stream-health telemetry above.</summary>
+    private static double LatentCorrelation(float[] a, float[] b)
+    {
+        double meanA = 0, meanB = 0;
+        for (var index = 0; index < a.Length; index++)
+        {
+            meanA += a[index];
+            meanB += b[index];
+        }
+
+        meanA /= a.Length;
+        meanB /= b.Length;
+        double variance = 0, covariance = 0, magA = 0, magB = 0;
+        for (var index = 0; index < a.Length; index++)
+        {
+            var da = a[index] - meanA;
+            var db = b[index] - meanB;
+            variance += da * db;
+            magA += da * da;
+            magB += db * db;
+        }
+
+        return variance / Math.Sqrt(Math.Max(magA * magB, 1e-12));
+    }
+
+    private static double Rms(float[] values)
+    {
+        double squared = 0;
+        for (var index = 0; index < values.Length; index++)
+            squared += values[index] * values[index];
+        return Math.Sqrt(squared / values.Length);
+    }
 
     /// <summary>Runs the zero-cache graph once with the largest cache shape (Steps at its maximum batch) to
     /// find out whether TensorRT can actually serve it. Disposes the probe's buffers; throws nothing.</summary>
