@@ -48,7 +48,7 @@
     },
     {
       "Id": "d0e1f2a3-b4c5-6789-3456-890123456789"/*Steps*/,
-      "DefaultValue": 2
+      "DefaultValue": 4
     },
     {
       "Id": "d2e3f4a5-b6c7-8901-2345-678901234567"/*Debug*/,

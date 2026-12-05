@@ -118,8 +118,13 @@ public sealed class StreamDiffusion : Instance<StreamDiffusion>, IStatusProvider
     [Input(Guid = "C9D0E1F2-A3B4-5678-2345-789012345678")]
     public readonly InputSlot<float> Strength = new(0.8f);
 
+    /// <summary>
+    /// The pipelined V2 stream denoises its four timesteps (700/500/400/200) across the batch, so the
+    /// batch IS the refinement pyramid: fewer steps means the stream never reaches the coarse-to-fine
+    /// stages and the frames stay under-denoised. 4 runs the full schedule the model was built for.
+    /// </summary>
     [Input(Guid = "D0E1F2A3-B4C5-6789-3456-890123456789")]
-    public readonly InputSlot<int> Steps = new(2);
+    public readonly InputSlot<int> Steps = new(4);
 
     [Input(Guid = "E2F3A4B5-C6D7-8901-2345-678901234567", MappedType = typeof(ResizeModeOptions))]
     public readonly InputSlot<int> ResizeMode = new(0);

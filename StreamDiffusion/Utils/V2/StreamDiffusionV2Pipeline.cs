@@ -214,6 +214,23 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
                     }
                 }
 
+                // The kv_zeros graph takes its output shape as a runtime input, exactly what a static TensorRT
+                // engine cannot serve; on most cards the runtime engine build then fails at the first prime and
+                // the whole pipeline fell back to CUDA. Probe it with the largest cache shape now, while the
+                // card is still mostly empty, and keep this tiny session on CUDA if the engine cannot build.
+                if (provider == ExecutionProvider.TensorRt && _kvZeros?.ProviderLabel == "TensorRT" && !ProbeKvZeros())
+                {
+                    Log.Warning("[StreamDiffusion] V2 KvZeros: the zero-cache graph cannot build a TensorRT engine for the cache shape - running this tiny session on CUDA; the DiT stays on TensorRT.");
+                    _kvZeros.Dispose();
+                    _kvZeros = OnnxModelSession.Create(Path.Combine(modelDirectory, "kv_zeros.onnx"), deviceId,
+                                                       "V2 KvZeros", ExecutionProvider.Cuda);
+                    if (_kvZeros == null)
+                    {
+                        DisposeSessions();
+                        return false;
+                    }
+                }
+
                 return true;
             }
             catch (Exception ex)
@@ -1039,9 +1056,8 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
         _decodeRing = new float[_decoderWindowLatents][];
         _decodeCount = 0;
 
-        var shape = new long[] { _layers, _batch, _cacheFrames * _tokensPerFrame, _heads, _headDim };
-        var keys = AllocateZeroedCache(shape);
-        var values = AllocateZeroedCache(shape);
+        var keys = AllocateZeroedCache(CacheShape(_batch));
+        var values = AllocateZeroedCache(CacheShape(_batch));
         _cacheOwners.Add(keys);
         _cacheOwners.Add(values);
         _cacheKeys = keys[0];
@@ -1222,6 +1238,32 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
 
     private IDisposableReadOnlyCollection<OrtValue> AllocateZeroedCache(long[] shape)
     {
+        try
+        {
+            return RunKvZeros(shape);
+        }
+        catch (Exception ex) when (_kvZeros?.ProviderLabel == "TensorRT")
+        {
+            // A cache shape the init-time probe did not cover (a batch outside the engine's profile)
+            // must not take the whole pipeline off TensorRT: this session is a zeros fill, CUDA serves it.
+            var message = ex.Message;
+            var lineEnd = message.IndexOf('\n');
+            Log.Warning($"[StreamDiffusion] V2 KvZeros: the TensorRT engine cannot serve this cache shape ({(lineEnd > 0 ? message[..lineEnd] : message)}) - retrying the session on CUDA.");
+            _kvZeros?.Dispose();
+            if (_modelDirectory == null)
+                throw;
+
+            _kvZeros = OnnxModelSession.Create(Path.Combine(_modelDirectory, "kv_zeros.onnx"), _deviceId,
+                                               "V2 KvZeros", ExecutionProvider.Cuda);
+            if (_kvZeros == null)
+                throw;
+
+            return RunKvZeros(shape);
+        }
+    }
+
+    private IDisposableReadOnlyCollection<OrtValue> RunKvZeros(long[] shape)
+    {
         using var shapeValue = OrtValue.CreateTensorValueFromMemory(shape, new long[] { shape.Length });
         using var binding = _kvZeros!.CreateIoBinder();
         binding.BindInput("shape", shapeValue);
@@ -1229,6 +1271,28 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
         _kvZeros.RunBound(binding);
         binding.SynchronizeBoundOutputs();
         return binding.GetOutputValues();
+    }
+
+    /// <summary>[layers, batch, cacheFrames * tokensPerFrame, heads, headDim] - the KV cache shape Prime allocates.</summary>
+    private long[] CacheShape(int batch)
+        => [_layers, batch, (long)_cacheFrames * _tokensPerFrame, _heads, _headDim];
+
+    /// <summary>Runs the zero-cache graph once with the largest cache shape (Steps at its maximum batch) to
+    /// find out whether TensorRT can actually serve it. Disposes the probe's buffers; throws nothing.</summary>
+    private bool ProbeKvZeros()
+    {
+        try
+        {
+            using var probe = RunKvZeros(CacheShape(DenoisingTimesteps.Length));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            var message = ex.Message;
+            var lineEnd = message.IndexOf('\n');
+            Log.Info($"[StreamDiffusion] V2 KvZeros: TensorRT probe failed ({(lineEnd > 0 ? message[..lineEnd] : message)}).");
+            return false;
+        }
     }
 
     private void FillGaussian(float[] destination)
