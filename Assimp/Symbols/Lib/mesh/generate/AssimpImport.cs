@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Threading;
 using Lib.Utils.AssimpIo;
+using T3.Core.DataTypes.ShaderGraph;
 using T3.Graphics.Compat;
 using T3.Core.Rendering;
 using T3.Core.Rendering.Material;
@@ -11,7 +12,7 @@ namespace Lib.mesh.generate;
 
 /// <summary>
 /// Loads 3D model files through Assimp (FBX, glTF, OBJ, Collada, STL, PLY, 3DS, Blend and many more)
-/// as GPU mesh, points, procedural geometry and skeleton with animation clips.
+/// as GPU mesh, points, procedural geometry, a signed distance field and skeleton with animation clips.
 /// </summary>
 /// <remarks>
 /// Parsing and conversion run on a worker thread, so large files never stall the render loop; the
@@ -19,7 +20,7 @@ namespace Lib.mesh.generate;
 /// load happens in <see cref="Update"/>. Results of superseded loads are dropped.
 /// </remarks>
 [Guid("E0B5B99D-C44F-434D-920D-422E88C75870")]
-internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilename, IStatusProvider
+internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilename, IStatusProvider, IGraphNodeOp
 {
     [Output(Guid = "77A21584-B35B-46B6-8056-1FEB4196C0B7")]
     public readonly Slot<MeshBuffers?> MeshData = new();
@@ -29,6 +30,15 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
 
     [Output(Guid = "9342C958-3D1F-40B0-B5E0-696812704812")]
     public readonly Slot<BufferWithViews?> Points = new();
+
+    /// <summary>
+    /// The imported mesh as a signed distance field: a shader-graph node evaluating the exact
+    /// point-to-triangle distance per sample (negative inside, for watertight meshes). Cost scales
+    /// with the face count - up to a few thousand faces raymarches comfortably. Feed into
+    /// [RaymarchField] like any SDF. Also see [MeshToSDF] for a baked volume with better performance.
+    /// </summary>
+    [Output(Guid = "4E7A91C3-8D25-4FB6-92A3-7C10D54E8B96")]
+    public readonly Slot<ShaderGraphNode> Sdf = new();
 
     [Output(Guid = "C81E5F27-4A9D-4E36-B2F0-7D53A1C69E08")]
     public readonly Slot<SceneSetup?> Setup = new();
@@ -75,11 +85,13 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
     public AssimpImport()
     {
         _fileResource = new Resource<FileVersion>(FilePath, TryCreateFileVersion, allowDisposal: false);
+        ShaderNode = new ShaderGraphNode(this);
+        Sdf.Value = ShaderNode;
 
         _allOutputs =
             [
                 MeshData, Geometry, Points, Setup, Material, SkinWeights, SkeletonPoints, Metadata, VertexCount, FaceCount, MeshCount,
-                BoundsMin, BoundsMax, MeshNames, BoneCount, AnimationCount, AnimationNames,
+                BoundsMin, BoundsMax, MeshNames, BoneCount, AnimationCount, AnimationNames, Sdf,
             ];
 
         _fileResource.AddDependentSlots(_allOutputs);
@@ -101,6 +113,7 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
         BoneCount.UpdateAction += Update;
         AnimationCount.UpdateAction += Update;
         AnimationNames.UpdateAction += Update;
+        Sdf.UpdateAction += Update;
     }
 
     private void Update(EvaluationContext context)
@@ -401,6 +414,8 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
 
         _model = data;
         _setup = CreateSceneSetup(data);
+        // The SDF slang embeds the face count as a literal - regenerate it for the new model.
+        ShaderNode.FlagCodeChanged();
 
         // The GPU buffers own the data now; keeping the CPU copies would double the model's footprint
         data.DropUploadedBuffers();
@@ -519,6 +534,7 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
         _hasSkin = false;
         _loadedFile = null;
         _metadata = string.Empty;
+        ShaderNode.FlagCodeChanged();
         lock (_sceneCacheLock)
         {
             _cachedScenes = null;
@@ -532,6 +548,7 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
         MeshData.Value = _hasMesh ? _meshBuffers : null;
         Geometry.Value = model?.Geometry is null ? null : MeshGeometryInterop.ToGeometry(model.Geometry);
         Points.Value = _hasPoints ? _pointBuffer : null;
+        Sdf.Value = ShaderNode;
         Setup.Value = _setup;
         Material.Value = model != null && model.ChunkMaterialIndices.Length > 0 ? _materials.Get(model.ChunkMaterialIndices[0]) : null;
         SkinWeights.Value = _hasSkin ? _skinWeightsBuffer : null;
@@ -679,6 +696,148 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
         private readonly Dictionary<AssimpTextureImage, ShaderResourceView> _viewsByImage = new(ReferenceEqualityComparer.Instance);
     }
 
+    #region sdf field node
+    public ShaderGraphNode ShaderNode { get; }
+
+    void IGraphNodeOp.AddDefinitions(CodeAssembleContext c)
+    {
+        // The face count is embedded at code-generation time and FlagCodeChanged() runs on every
+        // model upload, so the loop bound always matches the buffers bound in AppendShaderResources.
+        var faceCount = _model?.FaceCount ?? 0;
+        c.Definitions.Append($$"""
+                               struct AssimpSdfVertex
+                               {
+                                   float3 Position;
+                                   float3 Normal;
+                                   float3 Tangent;
+                                   float3 Bitangent;
+                                   float2 Texcoord;
+                                   float2 Texcoord2;
+                                   float Selection;
+                                   float3 ColorRgb;
+                               };
+
+                               StructuredBuffer<AssimpSdfVertex> {{ShaderNode}}Vertices;
+                               StructuredBuffer<uint3> {{ShaderNode}}Faces;
+
+                               float sdAssimpPointTriangle{{ShaderNode}}(float3 p, float3 a, float3 b, float3 c, out float3 triangleNormal, out float3 closestPoint)
+                               {
+                                   float3 ab = b - a;
+                                   float3 ac = c - a;
+                                   float3 ap = p - a;
+                                   float d1 = dot(ab, ap);
+                                   float d2 = dot(ac, ap);
+                                   float3 closestPoint;
+                                   triangleNormal = normalize(cross(b - a, c - a));
+                                   if (d1 <= 0.0 && d2 <= 0.0)
+                                   {
+                                       closestPoint = a;
+                                   }
+                                   else
+                                   {
+                                       float3 bp = p - b;
+                                       float d3 = dot(ab, bp);
+                                       float d4 = dot(ac, bp);
+                                       if (d3 >= 0.0 && d4 <= d3)
+                                       {
+                                           closestPoint = b;
+                                       }
+                                       else
+                                       {
+                                           float vc = d1 * d4 - d3 * d2;
+                                           if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0)
+                                           {
+                                               float v = d1 / (d1 - d3);
+                                               closestPoint = a + v * ab;
+                                           }
+                                           else
+                                           {
+                                               float3 cp = p - c;
+                                               float d5 = dot(ab, cp);
+                                               float d6 = dot(ac, cp);
+                                               if (d6 >= 0.0 && d5 <= d6)
+                                               {
+                                                   closestPoint = c;
+                                               }
+                                               else
+                                               {
+                                                   float vb = d5 * d2 - d1 * d6;
+                                                   if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0)
+                                                   {
+                                                       float w = d2 / (d2 - d6);
+                                                       closestPoint = a + w * ac;
+                                                   }
+                                                   else
+                                                   {
+                                                       float va = d3 * d6 - d5 * d4;
+                                                       if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0)
+                                                       {
+                                                           float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                                                           closestPoint = b + w * (c - b);
+                                                       }
+                                                       else
+                                                       {
+                                                           float denom = 1.0 / (va + vb + vc);
+                                                           closestPoint = a + ab * (vb * denom) + ac * (vc * denom);
+                                                       }
+                                                   }
+                                               }
+                                           }
+                                       }
+                                   }
+
+                                   return distance(p, closest);
+                               }
+
+                               float sdAssimpImport{{ShaderNode}}(float3 p, float offset)
+                               {
+                                   float best = 3.4e38;
+                                   float bestSign = 1.0;
+                                   [loop]
+                                   for (int fi = 0; fi < {{faceCount}}; fi++)
+                                   {
+                                       uint3 t = {{ShaderNode}}Faces[fi];
+                                       float3 a = {{ShaderNode}}Vertices[t.x].Position;
+                                       float3 b = {{ShaderNode}}Vertices[t.y].Position;
+                                       float3 c = {{ShaderNode}}Vertices[t.z].Position;
+                                       float3 triangleNormal;
+                                       float d = sdAssimpPointTriangle{{ShaderNode}}(p, a, b, c, triangleNormal);
+                                       if (d < best)
+                                       {
+                                           best = d;
+                                           // Closest triangle's normal decides the side: negative inside.
+                                           bestSign = dot(triangleNormal, p - closestPoint) < 0.0 ? -1.0 : 1.0;
+                                       }
+                                   }
+
+                                   return best * bestSign + offset;
+                               }
+                               """);
+    }
+
+    bool IGraphNodeOp.TryBuildCustomCode(CodeAssembleContext c)
+    {
+        if (_model == null || !_hasMesh)
+            return false;
+
+        c.AppendCall($"""
+                      f{c}.w = sdAssimpImport{ShaderNode}(p{c}.xyz, {ShaderNode}Offset);
+                      f{c}.xyz = p{c}.w < 0.5 ?  p{c}.xyz : 1;
+                      """);
+        return true;
+    }
+
+    void IGraphNodeOp.AppendShaderResources(ref List<ShaderGraphNode.SrvBufferReference> list)
+    {
+        if (!_hasMesh || _meshBuffers.VertexBuffer?.Srv is not { IsDisposed: false }
+            || _meshBuffers.IndicesBuffer?.Srv is not { IsDisposed: false })
+            return;
+
+        list.Add(new ShaderGraphNode.SrvBufferReference($"StructuredBuffer<AssimpSdfVertex> {ShaderNode}Vertices", _meshBuffers.VertexBuffer.Srv));
+        list.Add(new ShaderGraphNode.SrvBufferReference($"StructuredBuffer<uint3> {ShaderNode}Faces", _meshBuffers.IndicesBuffer.Srv));
+    }
+    #endregion
+
     #region file resource
     /// <summary>Identity token for one state of the file; replaced by the resource on every change.</summary>
     private sealed record FileVersion(string AbsolutePath);
@@ -809,4 +968,9 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
 
     [Input(Guid = "4E9A1C73-D6B2-4F58-8A07-B3C5E91D26F4")]
     public readonly InputSlot<bool> TriggerReload = new();
+
+    /// <summary>SDF-only: shifts the surface outward (positive) or inward (negative) in world units.</summary>
+    [GraphParam]
+    [Input(Guid = "B8D4F2A6-0E17-4C93-9D58-6FA21E7B4C09")]
+    public readonly InputSlot<float> Offset = new();
 }

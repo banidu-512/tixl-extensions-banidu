@@ -81,11 +81,15 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
 
         var exportMesh = MathUtils.WasTriggered(ExportMesh.GetValue(context), ref _exportMeshTriggered);
         var exportPoints = MathUtils.WasTriggered(ExportPoints.GetValue(context), ref _exportPointsTriggered);
+        var exportSdf = MathUtils.WasTriggered(ExportSdf.GetValue(context), ref _exportSdfTriggered);
 
         // Read the data inputs every frame so the graph above stays evaluated like for any other consumer
         var mesh = MeshData.GetValue(context);
         var geometry = MeshGeometryInterop.ToMeshGeometry(Geometry.GetValue(context));
         var points = Points.GetValue(context);
+        var sdfVolume = SdfVolume.GetValue(context);
+        var sdfCenter = SdfCenter.GetValue(context);
+        var sdfSize = SdfSize.GetValue(context);
         var folder = FolderPath.GetValue(context) ?? string.Empty;
         var meshName = MeshName.GetValue(context) ?? string.Empty;
         var formatPreset = ExportFormat.GetEnumValue<ExportFormats>(context);
@@ -103,7 +107,13 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
             _exportPointsTriggered = false;
         }
 
-        if (!exportMesh && !exportPoints)
+        if (exportSdf)
+        {
+            ExportSdf.SetTypedInputValue(false);
+            _exportSdfTriggered = false;
+        }
+
+        if (!exportMesh && !exportPoints && !exportSdf)
             return;
 
         if (_pendingExport != null)
@@ -115,6 +125,38 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
         if (!TryResolveFormat(formatPreset, customFormat, meshName, out var formatId, out var extension, out var formatError))
         {
             SetResult(false, formatError);
+            return;
+        }
+
+        if (exportSdf)
+        {
+            if (sdfVolume?.Texture == null)
+            {
+                SetResult(false, "Connect a baked SDF volume (e.g. [MeshToSDF] > SdfTexture) to export it");
+                return;
+            }
+
+            var sdfBaseName = SanitizeFileName(meshName);
+            if (!TryReserveFilePath(folder, sdfBaseName, extension, out var sdfPath, out var sdfPathError))
+            {
+                SetResult(false, sdfPathError);
+                return;
+            }
+
+            // GPU readback must happen on the render thread; marching cubes then runs on the worker.
+            if (!SdfVolumeToMesh.TryReadVolume(sdfVolume, out var samples, out var volumeDims, out var readError))
+            {
+                SetResult(false, readError);
+                return;
+            }
+
+            if (sdfSize.X <= 0.0001f || sdfSize.Y <= 0.0001f || sdfSize.Z <= 0.0001f)
+            {
+                SetResult(false, "SdfSize must be positive - match the [MeshToSDF] Center/Size (turn its AutoFitVolume off to read them back)");
+                return;
+            }
+
+            StartSdfExport(samples, volumeDims, sdfCenter, sdfSize, sdfPath, formatId, sdfBaseName);
             return;
         }
 
@@ -135,6 +177,50 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
     }
 
     #region export job
+    /// <summary>
+    /// The SDF round trip: the volume was already read back on the render thread; the surface
+    /// extraction and the file write run on the worker. The exported mesh lands in the volume's
+    /// world box (Center/Size match the [MeshToSDF] inputs).
+    /// </summary>
+    private void StartSdfExport(float[] samples, Int3 dims, Vector3 center, Vector3 size,
+                                string absolutePath, string formatId, string meshName)
+    {
+        var request = new ExportRequest(absolutePath);
+        _pendingExport = request;
+        SetResult(false, $"Exporting {Path.GetFileName(absolutePath)}...");
+
+        Task.Run(() =>
+                 {
+                     try
+                     {
+                         if (!SdfVolumeToMesh.TryExtractSurface(samples, dims, out var vertices, out var triangles, out var extractError))
+                             throw new InvalidOperationException(extractError);
+
+                         // Map voxel coordinates into the volume's world box
+                         var worldVertices = new PbrVertex[vertices.Length];
+                         for (var i = 0; i < vertices.Length; i++)
+                         {
+                             worldVertices[i] = new PbrVertex
+                                                {
+                                                    Position = SdfVolumeToMesh.VoxelToWorld(vertices[i].Position, dims, center, size),
+                                                    Normal = vertices[i].Normal,
+                                                };
+                         }
+
+                         var source = new AssimpModelData { Vertices = worldVertices, Triangles = triangles };
+                         AssimpModelExporter.Export(source, absolutePath, formatId, meshName);
+                     }
+                     catch (Exception e)
+                     {
+                         request.ErrorMessage = e.Message;
+                     }
+                     finally
+                     {
+                         Volatile.Write(ref request.IsCompleted, true);
+                     }
+                 });
+    }
+
     private void StartExport(AssimpModelData source, string absolutePath, string formatId, string meshName, bool isolate)
     {
         var request = new ExportRequest(absolutePath);
@@ -532,6 +618,7 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
 
     private bool _exportMeshTriggered;
     private bool _exportPointsTriggered;
+    private bool _exportSdfTriggered;
     private bool _resetCounterTriggered;
     private int _exportCounter = 1;
     private bool _lastSuccess;
@@ -546,6 +633,17 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
 
     [Input(Guid = "B0E70377-685C-44B1-8069-2F0C2A9DCBB2")]
     public readonly InputSlot<BufferWithViews> Points = new();
+
+    /// <summary>A baked SDF volume (e.g. [MeshToSDF] &gt; SdfTexture). The zero surface is written
+    /// as a triangle mesh into the volume's world box (SdfCenter / SdfSize).</summary>
+    [Input(Guid = "D9B6A473-2C58-4E1F-9A0D-63B84C57E291")]
+    public readonly InputSlot<T3.Core.DataTypes.Texture3dWithViews> SdfVolume = new();
+
+    [Input(Guid = "7E2C51A8-93FD-4B76-8C42-1DA95E6F3B04")]
+    public readonly InputSlot<Vector3> SdfCenter = new(Vector3.Zero);
+
+    [Input(Guid = "A25F8B3C-6D91-4E27-B8D4-5C09F7A81E36")]
+    public readonly InputSlot<Vector3> SdfSize = new(Vector3.One);
 
     [Input(Guid = "F784FE22-BA03-499C-BB4E-FE2DED8BF754")]
     public readonly InputSlot<string> FolderPath = new("exports");
@@ -564,6 +662,10 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
 
     [Input(Guid = "5E6F7A8B-9C1D-2E3F-4A5B-6C7D8E9F0A1B")]
     public readonly InputSlot<bool> ExportPoints = new();
+
+    /// <summary>Extracts the zero surface of <see cref="SdfVolume"/> with surface nets and writes it.</summary>
+    [Input(Guid = "C4A19E52-7B30-4D68-8FB7-2E95D6C8A143")]
+    public readonly InputSlot<bool> ExportSdf = new();
 
     [Input(Guid = "3C4D5E6F-7A8B-9C1D-2E3F-4A5B6C7D8E9F")]
     public readonly InputSlot<bool> ResetCounter = new();
