@@ -74,17 +74,21 @@ public static class SdfVolumeToMesh
             var context = device.ImmediateContext;
             context.CopyResource(texture, staging);
 
+            // A Texture3D maps as ONE subresource per mip: all z slices live in the mapped block,
+            // each slice starting at DepthPitch, each row at RowPitch.
             samples = new float[dims.X * dims.Y * dims.Z];
-            for (var z = 0; z < dims.Z; z++)
+            var mapped = context.MapSubresource(staging, 0, MapMode.Read, MapFlags.None);
+            try
             {
-                var mapped = context.MapSubresource(staging, z, MapMode.Read, MapFlags.None);
-                try
+                var rowPitch = mapped.RowPitch;
+                var slicePitch = mapped.DepthPitch > 0 ? mapped.DepthPitch : rowPitch * dims.Y;
+                var data = mapped.DataPointer;
+                for (var z = 0; z < dims.Z; z++)
                 {
-                    var rowPitch = mapped.RowPitch;
-                    var data = mapped.DataPointer;
+                    var sliceOffset = z * slicePitch;
                     for (var y = 0; y < dims.Y; y++)
                     {
-                        var rowOffset = y * rowPitch;
+                        var rowOffset = sliceOffset + y * rowPitch;
                         var targetRow = (z * dims.Y + y) * dims.X;
                         for (var x = 0; x < dims.X; x++)
                         {
@@ -95,11 +99,25 @@ public static class SdfVolumeToMesh
                         }
                     }
                 }
-                finally
+            }
+            finally
+            {
+                context.UnmapSubresource(staging, 0);
+            }
+
+            // TEMPORARY readback diagnostics
+            float min = float.PositiveInfinity, max = float.NegativeInfinity;
+            var nonZero = 0;
+            foreach (var s in samples)
+            {
+                if (float.IsFinite(s))
                 {
-                    context.UnmapSubresource(staging, z);
+                    if (s < min) min = s;
+                    if (s > max) max = s;
+                    if (s != 0) nonZero++;
                 }
             }
+            Lib.Utils.AssimpIo.AssimpDiagnostics.Note($"SdfVolumeToMesh readback: {dims.X}x{dims.Y}x{dims.Z} rowPitch {rowPitch} slicePitch {slicePitch} min {min} max {max} nonZero {nonZero}");
 
             return true;
         }
