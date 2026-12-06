@@ -78,10 +78,12 @@ public static class SdfVolumeToMesh
             // each slice starting at DepthPitch, each row at RowPitch.
             samples = new float[dims.X * dims.Y * dims.Z];
             var mapped = context.MapSubresource(staging, 0, MapMode.Read, MapFlags.None);
+            var rowPitch = 0;
+            var slicePitch = 0;
             try
             {
-                var rowPitch = mapped.RowPitch;
-                var slicePitch = mapped.DepthPitch > 0 ? mapped.DepthPitch : rowPitch * dims.Y;
+                rowPitch = mapped.RowPitch;
+                slicePitch = rowPitch * dims.Y; // the compat DataBox carries no depth pitch: D3D11 guarantees rowPitch * height
                 var data = mapped.DataPointer;
                 for (var z = 0; z < dims.Z; z++)
                 {
@@ -105,7 +107,7 @@ public static class SdfVolumeToMesh
                 context.UnmapSubresource(staging, 0);
             }
 
-            // TEMPORARY readback diagnostics
+            // One line per user-triggered export documents the volume that was read.
             float min = float.PositiveInfinity, max = float.NegativeInfinity;
             var nonZero = 0;
             foreach (var s in samples)
@@ -117,7 +119,7 @@ public static class SdfVolumeToMesh
                     if (s != 0) nonZero++;
                 }
             }
-            Lib.Utils.AssimpIo.AssimpDiagnostics.Note($"SdfVolumeToMesh readback: {dims.X}x{dims.Y}x{dims.Z} rowPitch {rowPitch} slicePitch {slicePitch} min {min} max {max} nonZero {nonZero}");
+            T3.Core.Logging.Log.Info($"[AssimpSdf] readback {dims.X}x{dims.Y}x{dims.Z}, rowPitch {rowPitch}, slicePitch {slicePitch}, samples in [{min:0.000}..{max:0.000}], {nonZero} non-zero");
 
             return true;
         }
@@ -307,6 +309,83 @@ public static class SdfVolumeToMesh
     {
         var scale = new Vector3(dims.X, dims.Y, dims.Z);
         return center + (voxel - scale / 2f) * (size / scale);
+    }
+
+    /// <summary>
+    /// Appends the volume's bounding box as 12 thin edge tubes (ends extended so corners meet) to
+    /// a triangle soup. Pure triangles, so every export format carries the box; at ~1% of the box
+    /// diagonal the tubes read as a wireframe.
+    /// </summary>
+    public static void AppendBoundingBox(List<PbrVertex> vertices, List<Int3> triangles, Vector3 center, Vector3 size)
+    {
+        var half = size / 2f;
+        var min = center - half;
+        var max = center + half;
+        var w = size.Length() * 0.004f;
+
+        var corners = new Vector3[8];
+        for (var i = 0; i < 8; i++)
+        {
+            corners[i] = new Vector3((i & 1) == 0 ? min.X : max.X,
+                                     (i & 2) == 0 ? min.Y : max.Y,
+                                     (i & 4) == 0 ? min.Z : max.Z);
+        }
+
+        // Corner index bits: x = bit 0, y = bit 1, z = bit 2. Pairs of an edge.
+        var edges = new[]
+                        {
+                            (0b000, 0b001), (0b011, 0b010), (0b100, 0b101), (0b111, 0b110),   // along x
+                            (0b000, 0b011), (0b001, 0b010), (0b100, 0b111), (0b101, 0b110),   // along y
+                            (0b000, 0b100), (0b001, 0b101), (0b010, 0b110), (0b011, 0b111),   // along z
+                        };
+
+        foreach (var (a, b) in edges)
+        {
+            AppendEdgeTube(vertices, triangles, corners[a], corners[b], w);
+        }
+    }
+
+    /// <summary>One square-section tube along an axis-aligned segment; ends extended by the width so corners close.</summary>
+    private static void AppendEdgeTube(List<PbrVertex> vertices, List<Int3> triangles, Vector3 a, Vector3 b, float w)
+    {
+        var delta = b - a;
+        var axis = Math.Abs(delta.X) > 0.0001f ? 0 : Math.Abs(delta.Y) > 0.0001f ? 1 : 2;
+        var direction = Vector3.Normalize(delta);
+
+        var u = axis == 0 ? Vector3.UnitY : Vector3.UnitX;
+        var v = axis == 2 ? Vector3.UnitY : Vector3.UnitZ;
+
+        var start = a - direction * w;
+        var end = b + direction * w;
+        var baseIndex = vertices.Count;
+
+        var offsets = new[]
+                          {
+                              u * w + v * w,
+                              -u * w + v * w,
+                              -u * w - v * w,
+                              u * w - v * w,
+                          };
+
+        foreach (var offset in offsets)
+        {
+            vertices.Add(new PbrVertex { Position = start + offset, Normal = Vector3.Normalize(offset) });
+        }
+
+        foreach (var offset in offsets)
+        {
+            vertices.Add(new PbrVertex { Position = end + offset, Normal = Vector3.Normalize(offset) });
+        }
+
+        for (var i = 0; i < 4; i++)
+        {
+            var i0 = baseIndex + i;
+            var i1 = baseIndex + (i + 1) % 4;
+            var i2 = baseIndex + 4 + (i + 1) % 4;
+            var i3 = baseIndex + 4 + i;
+            triangles.Add(new Int3(i0, i1, i2));
+            triangles.Add(new Int3(i0, i2, i3));
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -32,6 +32,14 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
     [Output(Guid = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890")]
     public readonly Slot<string> SupportedFormats = new();
 
+    /// <summary>SDF exports: the world box of the exported volume (SdfCenter ± SdfSize / 2).</summary>
+    [Output(Guid = "5C82E914-7A3D-4F16-BE94-8D07A6C25E38")]
+    public readonly Slot<Vector3> BoundsMin = new();
+
+    /// <summary>SDF exports: the world box of the exported volume (SdfCenter ± SdfSize / 2).</summary>
+    [Output(Guid = "9E417B26-C5F8-4D0A-A37B-1F6E82D4C953")]
+    public readonly Slot<Vector3> BoundsMax = new();
+
     public AssimpExport()
     {
         Success.UpdateAction += Update;
@@ -56,6 +64,8 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
         StatusMessage.Value = _statusMessage;
         LastFilePath.Value = _lastFilePath;
         SupportedFormats.Value = _supportedFormatsText;
+        BoundsMin.Value = _boundsMin;
+        BoundsMax.Value = _boundsMax;
 
         var trigger = _pendingExport != null || _formatsQuery is { IsCompleted: false }
                           ? DirtyFlagTrigger.Animated
@@ -156,7 +166,7 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
                 return;
             }
 
-            StartSdfExport(samples, volumeDims, sdfCenter, sdfSize, sdfPath, formatId, sdfBaseName);
+            StartSdfExport(samples, volumeDims, sdfCenter, sdfSize, sdfPath, formatId, sdfBaseName, ExportBoundingBox.GetValue(context));
             return;
         }
 
@@ -183,11 +193,15 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
     /// world box (Center/Size match the [MeshToSDF] inputs).
     /// </summary>
     private void StartSdfExport(float[] samples, Int3 dims, Vector3 center, Vector3 size,
-                                string absolutePath, string formatId, string meshName)
+                                string absolutePath, string formatId, string meshName, bool includeBoundingBox)
     {
         var request = new ExportRequest(absolutePath);
         _pendingExport = request;
         SetResult(false, $"Exporting {Path.GetFileName(absolutePath)}...");
+        // The extents are known before the worker finishes - publish them right away so the
+        // graph can read where the exported surface sits in space.
+        BoundsMin.Value = center - size / 2f;
+        BoundsMax.Value = center + size / 2f;
 
         Task.Run(() =>
                  {
@@ -197,17 +211,24 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
                              throw new InvalidOperationException(extractError);
 
                          // Map voxel coordinates into the volume's world box
-                         var worldVertices = new PbrVertex[vertices.Length];
+                         var worldVertices = new List<PbrVertex>(vertices.Length);
+                         var worldTriangles = new List<Int3>(triangles.Length);
                          for (var i = 0; i < vertices.Length; i++)
                          {
-                             worldVertices[i] = new PbrVertex
-                                                {
-                                                    Position = SdfVolumeToMesh.VoxelToWorld(vertices[i].Position, dims, center, size),
-                                                    Normal = vertices[i].Normal,
-                                                };
+                             worldVertices.Add(new PbrVertex
+                                               {
+                                                   Position = SdfVolumeToMesh.VoxelToWorld(vertices[i].Position, dims, center, size),
+                                                   Normal = vertices[i].Normal,
+                                               });
                          }
 
-                         var source = new AssimpModelData { Vertices = worldVertices, Triangles = triangles };
+                         foreach (var triangle in triangles)
+                             worldTriangles.Add(triangle);
+
+                         if (includeBoundingBox)
+                             SdfVolumeToMesh.AppendBoundingBox(worldVertices, worldTriangles, center, size);
+
+                         var source = new AssimpModelData { Vertices = worldVertices.ToArray(), Triangles = worldTriangles.ToArray() };
                          AssimpModelExporter.Export(source, absolutePath, formatId, meshName);
                      }
                      catch (Exception e)
@@ -624,6 +645,8 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
     private bool _lastSuccess;
     private string _statusMessage = string.Empty;
     private string _lastFilePath = string.Empty;
+    private Vector3 _boundsMin;
+    private Vector3 _boundsMax;
 
     [Input(Guid = "47F14471-1D6E-4BAD-A3CC-F372DDA4872C")]
     public readonly InputSlot<MeshBuffers> MeshData = new();
@@ -672,4 +695,9 @@ internal sealed class AssimpExport : Instance<AssimpExport>, IStatusProvider
 
     [Input(Guid = "FFEB7639-9911-4099-A69F-73BBD1DA9757")]
     public readonly InputSlot<bool> IsolateExport = new(true);
+
+    /// <summary>SDF exports: also write the volume's bounding box as thin edge tubes, so the
+    /// volume extents are visible in the receiving application.</summary>
+    [Input(Guid = "E3A75D18-4B92-4C06-9FD1-57A08E3B6C42")]
+    public readonly InputSlot<bool> ExportBoundingBox = new();
 }
