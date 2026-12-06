@@ -37,7 +37,7 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
     /// with the face count - up to a few thousand faces raymarches comfortably. Feed into
     /// [RaymarchField] like any SDF. Also see [MeshToSDF] for a baked volume with better performance.
     /// </summary>
-    [Output(Guid = "4E7A91C3-8D25-4FB6-92A3-7C10D54E8B96")]
+    [Output(Guid = "4E7A91C3-8D25-4FB6-92A3-7C10D54E8B96", DirtyFlagTrigger = DirtyFlagTrigger.Always)]
     public readonly Slot<ShaderGraphNode> Sdf = new();
 
     [Output(Guid = "C81E5F27-4A9D-4E36-B2F0-7D53A1C69E08")]
@@ -131,6 +131,9 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
         }
 
         WriteOutputs();
+        // The SDF graph node collects its params and code-change flags here - without this
+        // the field assembler never sees the node (its prefix never initializes).
+        ShaderNode.Update(context);
 
         // Poll each frame only while a load is in flight
         var trigger = _pendingLoad != null ? DirtyFlagTrigger.Animated : DirtyFlagTrigger.None;
@@ -717,9 +720,6 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
                                    float3 ColorRgb;
                                };
 
-                               StructuredBuffer<AssimpSdfVertex> {{ShaderNode}}Vertices;
-                               StructuredBuffer<uint3> {{ShaderNode}}Faces;
-
                                float sdAssimpPointTriangle{{ShaderNode}}(float3 p, float3 a, float3 b, float3 c, out float3 triangleNormal, out float3 closestPoint)
                                {
                                    float3 ab = b - a;
@@ -786,7 +786,7 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
                                        }
                                    }
 
-                                   return distance(p, closest);
+                                   return distance(p, closestPoint);
                                }
 
                                float sdAssimpImport{{ShaderNode}}(float3 p, float offset)
@@ -801,7 +801,8 @@ internal sealed class AssimpImport : Instance<AssimpImport>, IDescriptiveFilenam
                                        float3 b = {{ShaderNode}}Vertices[t.y].Position;
                                        float3 c = {{ShaderNode}}Vertices[t.z].Position;
                                        float3 triangleNormal;
-                                       float d = sdAssimpPointTriangle{{ShaderNode}}(p, a, b, c, triangleNormal);
+                                       float3 closestPoint;
+                                       float d = sdAssimpPointTriangle{{ShaderNode}}(p, a, b, c, triangleNormal, closestPoint);
                                        if (d < best)
                                        {
                                            best = d;
