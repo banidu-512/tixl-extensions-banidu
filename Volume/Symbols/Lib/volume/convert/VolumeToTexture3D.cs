@@ -283,7 +283,12 @@ internal sealed class VolumeToTexture3D : Instance<VolumeToTexture3D>
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
             ReleaseTexture();
+            // The published slot still points at the disposed texture; null it so a reader that
+            // pulls after the op is gone never samples freed GPU memory.
+            Texture.Value = null;
+        }
 
         base.Dispose(disposing);
     }

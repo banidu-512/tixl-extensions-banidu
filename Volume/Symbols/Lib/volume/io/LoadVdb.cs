@@ -106,8 +106,15 @@ internal sealed class LoadVdb : Instance<LoadVdb>
                    : null;
     }
 
+    /** The parsed reader holds the whole file in memory; beyond this it is not a usable scene asset. */
+    private const long MaxFileBytes = 1L << 30;
+
     private static VdbVolume Load(Key key)
     {
+        var length = new FileInfo(key.Path).Length;
+        if (length > MaxFileBytes)
+            throw new InvalidDataException($"file is {length / 1024 / 1024} MB, above the {MaxFileBytes / 1024 / 1024} MB reader limit");
+
         var parsed = VdbFile.Load(key.Path);
         var volume = parsed;
         if (key.GridName.Length > 0)
