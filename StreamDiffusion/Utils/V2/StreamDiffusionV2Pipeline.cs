@@ -1413,12 +1413,12 @@ internal sealed class StreamDiffusionV2Pipeline : IDisposable
 
         meanA /= a.Length;
         meanB /= b.Length;
-        double variance = 0, covariance = 0, magA = 0, magB = 0;
+        double variance = 0, magA = 0, magB = 0;
         for (var index = 0; index < a.Length; index++)
         {
             var da = a[index] - meanA;
             var db = b[index] - meanB;
-            variance += da * db;
+            variance += da * db; // covariance numerator; normalized by the magnitudes below
             magA += da * da;
             magB += db * db;
         }
