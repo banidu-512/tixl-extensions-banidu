@@ -162,6 +162,14 @@ internal sealed class PhysicsSimulation : IDisposable
         if (delta != 0)
             _contacts.Clear();
 
+        // Five outputs share one update action, so a graph reading several of them pulls this
+        // method repeatedly per frame. Every pull after the first (delta == 0) would only repeat
+        // the reconcile and GPU uploads - and the debt clamp would sneak in one extra step each
+        // time. The first pull of a frame fills all outputs; the rest just read them.
+        if (delta == 0 && _updatedThisFrame)
+            return;
+        _updatedThisFrame = delta != 0;
+
         // The simulated time this frame will roughly cover; kinematic bodies driven by their position use it to
         // turn the move into a velocity. Zero when nothing advances, so those bodies are placed directly.
         _frameDelta = resetTriggered || _simulation == null || configChanged || timeJumped || settings.Paused
@@ -1474,14 +1482,15 @@ internal sealed class PhysicsSimulation : IDisposable
         }
 
         var spring = SpringFor(descriptor);
+        var offsetA = FiniteOr(descriptor.LocalOffsetA, Vector3.Zero);
         var entry = new JointEntry
                         {
                             Hash = hash,
                             BodyA = body.Handle,
                             Handle = _simulation.Solver.Add(body.Handle, new OneBodyLinearServo
                                                                              {
-                                                                                 LocalOffset = descriptor.LocalOffsetA,
-                                                                                 Target = pose.Position + Vector3.Transform(descriptor.LocalOffsetA, pose.Orientation),
+                                                                                 LocalOffset = offsetA,
+                                                                                 Target = pose.Position + Vector3.Transform(offsetA, pose.Orientation),
                                                                                  SpringSettings = spring,
                                                                                  ServoSettings = ServoSettings.Default,
                                                                              }),
@@ -1505,12 +1514,13 @@ internal sealed class PhysicsSimulation : IDisposable
     private ConstraintHandle AddAnchoredConstraint(PhysicsJoint descriptor, BodyEntry bodyA, BodyEntry bodyB, JointAnchoring anchoring)
     {
         var spring = SpringFor(descriptor);
+        var offsetB = FiniteOr(descriptor.LocalOffsetB, Vector3.Zero);
         var poseA = InputPose(bodyA);
         var poseB = InputPose(bodyB);
         var inverseA = Quaternion.Conjugate(poseA.Orientation);
         var inverseB = Quaternion.Conjugate(poseB.Orientation);
         var anchor = anchoring == JointAnchoring.AtBodyB
-                         ? poseB.Position + Vector3.Transform(descriptor.LocalOffsetB, poseB.Orientation)
+                         ? poseB.Position + Vector3.Transform(offsetB, poseB.Orientation)
                          : (poseA.Position + poseB.Position) * 0.5f;
         var localAnchorA = Vector3.Transform(anchor - poseA.Position, inverseA);
         var localAnchorB = Vector3.Transform(anchor - poseB.Position, inverseB);
@@ -1589,6 +1599,14 @@ internal sealed class PhysicsSimulation : IDisposable
             return cache.Pairs;
 
         _linkPositions.Clear();
+        // Pool the per-cell membership lists: a moving instanced body rehashes the grid every
+        // frame, so a fresh List<int> per occupied cell would allocate thousands per frame.
+        foreach (var members in _linkCells.Values)
+        {
+            members.Clear();
+            _linkCellPool.Push(members);
+        }
+
         _linkCells.Clear();
         for (var index = 0; index < count; index++)
         {
@@ -1601,7 +1619,7 @@ internal sealed class PhysicsSimulation : IDisposable
             var cell = CellOf(position, distance);
             if (!_linkCells.TryGetValue(cell, out var members))
             {
-                members = new List<int>();
+                members = _linkCellPool.Count > 0 ? _linkCellPool.Pop() : new List<int>();
                 _linkCells.Add(cell, members);
             }
 
@@ -1660,14 +1678,20 @@ internal sealed class PhysicsSimulation : IDisposable
     {
         var spring = SpringFor(descriptor);
 
+        // Joint fields come from animated graph inputs; a NaN offset or target feeds NaN
+        // corrections into every connected body and wedges the world in a reset loop. Gate here.
+        var offsetA = FiniteOr(descriptor.LocalOffsetA, Vector3.Zero);
+        var offsetB = FiniteOr(descriptor.LocalOffsetB, Vector3.Zero);
+        var targetDistance = FiniteOr(descriptor.TargetDistance, -1f);
+
         switch (descriptor.Type)
         {
             case PhysicsJointType.Hinge:
                 return _simulation.Solver.Add(bodyA, bodyB, new Hinge
                                                                   {
-                                                                      LocalOffsetA = descriptor.LocalOffsetA,
+                                                                      LocalOffsetA = offsetA,
                                                                       LocalHingeAxisA = NormalizeAxis(descriptor.HingeAxisA),
-                                                                      LocalOffsetB = descriptor.LocalOffsetB,
+                                                                      LocalOffsetB = offsetB,
                                                                       LocalHingeAxisB = NormalizeAxis(descriptor.HingeAxisB),
                                                                       SpringSettings = spring,
                                                                   });
@@ -1675,21 +1699,21 @@ internal sealed class PhysicsSimulation : IDisposable
             case PhysicsJointType.Weld:
                 return _simulation.Solver.Add(bodyA, bodyB, new Weld
                                                                   {
-                                                                      LocalOffset = descriptor.LocalOffsetB,
+                                                                      LocalOffset = offsetB,
                                                                       LocalOrientation = Quaternion.Identity,
                                                                       SpringSettings = spring,
                                                                   });
 
             case PhysicsJointType.DistanceServo:
                 return _simulation.Solver.Add(bodyA, bodyB,
-                                              new DistanceServo(descriptor.LocalOffsetA, descriptor.LocalOffsetB,
-                                                                descriptor.TargetDistance, spring));
+                                              new DistanceServo(offsetA, offsetB,
+                                                                targetDistance, spring));
 
             default:
                 return _simulation.Solver.Add(bodyA, bodyB, new BallSocket
                                                                   {
-                                                                      LocalOffsetA = descriptor.LocalOffsetA,
-                                                                      LocalOffsetB = descriptor.LocalOffsetB,
+                                                                      LocalOffsetA = offsetA,
+                                                                      LocalOffsetB = offsetB,
                                                                       SpringSettings = spring,
                                                                   });
         }
@@ -2176,6 +2200,7 @@ internal sealed class PhysicsSimulation : IDisposable
 
     /// <summary>Replaces a NaN or infinite input with the operator's default; graphs can produce both easily.</summary>
     private static float FiniteOr(float value, float fallback) => float.IsFinite(value) ? value : fallback;
+    private static Vector3 FiniteOr(in Vector3 value, in Vector3 fallback) => IsFinite(value) ? value : fallback;
 
     private static bool IsFinite(in Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
 
@@ -2188,7 +2213,7 @@ internal sealed class PhysicsSimulation : IDisposable
     private static Vector3 NormalizeAxis(Vector3 axis)
     {
         var lengthSquared = axis.LengthSquared();
-        return lengthSquared < 1e-8f ? Vector3.UnitY : Vector3.Normalize(axis);
+        return !float.IsFinite(lengthSquared) || lengthSquared < 1e-8f ? Vector3.UnitY : Vector3.Normalize(axis);
     }
 
     private static Vector3 RenderScaleFor(PhysicsBody descriptor)
@@ -2747,6 +2772,7 @@ internal sealed class PhysicsSimulation : IDisposable
     private readonly Dictionary<Guid, NearbyLinks> _nearbyLinks = new();
     private readonly List<Vector3> _linkPositions = new();
     private readonly Dictionary<(int, int, int), List<int>> _linkCells = new();
+    private readonly Stack<List<int>> _linkCellPool = new();
 
     /** Reused description for one instance of an instanced body; only valid inside ReconcileBodies. */
     private readonly PhysicsBody _instanceBody = new();
@@ -2770,6 +2796,7 @@ internal sealed class PhysicsSimulation : IDisposable
     private bool _deterministic;
     private double _accumulator;
     private double _lastTimeSeconds = double.NaN;
+    private bool _updatedThisFrame;
     private float _simTime;
     private float _interpolationAlpha = 1f;
     private int _dynamicRenderCount;

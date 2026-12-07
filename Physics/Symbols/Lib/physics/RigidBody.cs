@@ -49,7 +49,7 @@ internal sealed class RigidBody : Instance<RigidBody>
         var kind = (PhysicsBodyKind)Kind.GetValue(context);
         var points = Points.GetValue(context) as StructuredList<Point>;
         var hasPoints = points != null && points.NumElements > 0;
-        var geometry = MeshGeometryInterop.ToMeshGeometry(Geometry.GetValue(context));
+        var geometry = ConvertGeometryCached(Geometry.GetValue(context));
         var hasGeometry = geometry != null && geometry.FaceCount > 0;
 
         var mergeParts = hasPoints || (GeometryPieces)Pieces.GetValue(context) == GeometryPieces.WholeObject;
@@ -312,6 +312,21 @@ internal sealed class RigidBody : Instance<RigidBody>
     /** Hulls being split on a worker, for the geometry stamp they were started for. */
     private sealed record PendingSplit(int Stamp, Task<PhysicsHull[]> Hulls);
 
+    /** ToMeshGeometry mints a fresh MeshGeometry (Version 0) on every call, so converting
+        unconditionally would re-hash megabytes on quiet frames. The upstream wrapper's identity
+        and Version are stable by design, so the cache rides on both. */
+    private MeshGeometry ConvertGeometryCached(Geometry upstream)
+    {
+        var version = upstream?.Version ?? -1;
+        if (ReferenceEquals(upstream, _cachedGeometryInput) && version == _cachedGeometryVersion)
+            return _cachedConvertedGeometry;
+
+        _cachedGeometryInput = upstream;
+        _cachedGeometryVersion = version;
+        _cachedConvertedGeometry = MeshGeometryInterop.ToMeshGeometry(upstream);
+        return _cachedConvertedGeometry;
+    }
+
     private readonly Guid _id = Guid.NewGuid();
     private PendingSplit _pendingSplit;
     private readonly PhysicsBody _descriptor = new();
@@ -321,6 +336,9 @@ internal sealed class RigidBody : Instance<RigidBody>
     private Vector3[] _triangles;
     private int _geometryStamp;
     private MeshGeometry _stampedGeometry;
+    private Geometry _cachedGeometryInput;
+    private int _cachedGeometryVersion = -1;
+    private MeshGeometry _cachedConvertedGeometry;
     private int _stampedVersion;
     private int _stampedPointCount;
     private int _stampedFaceCount;

@@ -362,6 +362,36 @@ public class PhysicsSimulationTests
         Assert.InRange(longestDistance, 1.8f, 2.2f);
     }
 
+    [Fact]
+    public void NonFiniteJointFieldsDoNotPoisonTheWorld()
+    {
+        using var harness = new Harness();
+        harness.Settings.Gravity = Vector3.Zero;
+        var anchored = harness.AddBody(Box(new Vector3(0, 5, 0), new Vector3(0.2f, 0.2f, 0.2f), PhysicsBodyKind.Kinematic));
+        var healthy = harness.AddBody(Sphere(new Vector3(2, 5, 0), radius: 0.3f));
+        harness.AddJoint(new PhysicsJoint
+                             {
+                                 Id = Guid.NewGuid(),
+                                 BodyA = anchored,
+                                 BodyB = healthy,
+                                 LocalOffsetA = new Vector3(float.NaN),
+                                 LocalOffsetB = new Vector3(float.NaN, 0, 0),
+                                 TargetDistance = float.NaN,
+                                 Frequency = 60f,
+                             });
+        harness.Step(FrameSec);
+
+        // A NaN joint offset or target must not feed NaN corrections into the bodies: both
+        // keep finite poses and the world keeps simulating instead of wedging in a reset loop.
+        for (var frame = 0; frame < 30; frame++)
+            harness.Step(FrameSec);
+
+        harness.Sim.TryGetBodyPosition(anchored.Id, out var anchoredPosition);
+        harness.Sim.TryGetBodyPosition(healthy.Id, out var healthyPosition);
+        Assert.True(float.IsFinite(anchoredPosition.X) && float.IsFinite(anchoredPosition.Y));
+        Assert.True(float.IsFinite(healthyPosition.X) && float.IsFinite(healthyPosition.Y));
+    }
+
     [Theory]
     [InlineData(PhysicsJointType.BallSocket)]
     [InlineData(PhysicsJointType.Hinge)]
