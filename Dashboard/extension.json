@@ -1,0 +1,13 @@
+{
+  "id": "banidu.Dashboard",
+  "versions": [
+    {
+      "version": "1.0.0",
+      "minTixlVersion": "4.5.0.0",
+      "url": "https://github.com/banidu-512/tixl-extensions-banidu/releases/download/Dashboard-v1.0.0/banidu.Dashboard.1.0.0.nupkg",
+      "size": 9855,
+      "sha256": "1b191a427661ed7483d698efc8aca2155dd862e9e401a5fcd681edc2ba3650e0",
+      "published": "2026-12-15"
+    }
+  ]
+}

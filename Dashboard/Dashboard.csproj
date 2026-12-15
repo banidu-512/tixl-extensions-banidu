@@ -1,0 +1,82 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ProjectFormatVersion>2</ProjectFormatVersion>
+    <RootNamespace>Dashboard</RootNamespace>
+    <AssemblyName>$(RootNamespace)</AssemblyName>
+    <Configurations>Debug;Release</Configurations>
+    <Platforms>AnyCPU</Platforms>
+    <TixlExtensionId>banidu.Dashboard</TixlExtensionId>
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <HomeGuid>00000000-0000-0000-0000-000000000000</HomeGuid>
+    <EditorVersion>$(TixlVersion)</EditorVersion>
+    <IsEditorOnly>false</IsEditorOnly>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    <Deterministic>true</Deterministic>
+    <NoWarn>$(NoWarn);NU1900;NU1701</NoWarn>
+    <PackageId>5588f2fa-72ec-4f27-bfb3-87d97fe5ff6b</PackageId>
+    <IsArchived>false</IsArchived>
+    <!-- Bundled: in release builds. Optional: installed on demand. DevOnly: never shipped. -->
+    <TixlDistribution>Optional</TixlDistribution>
+    <TixlPlatforms>win-x64;linux-x64;osx-arm64</TixlPlatforms>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Title>Dashboard</Title>
+    <Description>The browser dashboard: serve a composition's Control Surfaces layout to phones, tablets and desktop browsers over HTTP and WebRTC, driven from the graph, with a ready-made usage example.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System" />
+    <Using Include="System.Collections" />
+    <Using Include="System.Collections.Concurrent" />
+    <Using Include="System.Collections.Generic" />
+    <Using Include="System.Linq" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net" />
+    <Using Include="System.Net.Sockets" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+    <Using Include="System.Runtime.InteropServices" />
+    <Using Include="T3.Core.Logging" />
+    <Using Include="T3.Core.Operator" />
+    <Using Include="T3.Core.Operator.Attributes" />
+    <Using Include="T3.Core.Operator.Interfaces" />
+    <Using Include="T3.Core.Operator.Slots" />
+    <Using Include="T3.Core.DataTypes" />
+    <Using Include="T3.Core.Settings.ControlSurfaces" />
+    <Using Include="T3.Editor.ControlSurfaces" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Assemblies the running editor provides; the extension compiles against its copy. -->
+    <Reference Include="$(T3_ASSEMBLY_PATH)\Core.dll" Private="false" />
+    <Reference Include="$(T3_ASSEMBLY_PATH)\Logging.dll" Private="false" />
+    <Reference Include="$(T3_ASSEMBLY_PATH)\EditorControlSurfaces.dll" Private="false" />
+  </ItemGroup>
+  <!-- Package content copies into this project's own output only (Release), mirroring Lib. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <PackageSymbols Include="Symbols/**/*.t3" />
+    <PackageSymbolUis Include="Symbols/**/*.t3ui" />
+    <PackageSourceCode Include="Symbols/**/*.cs" />
+  </ItemGroup>
+  <Target Name="CopyPackageContent" AfterTargets="AfterBuild" Condition="'$(Configuration)' == 'Release'">
+    <Copy SourceFiles="@(PackageSymbols)" DestinationFiles="@(PackageSymbols->'$(OutputPath)/Symbols/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(PackageSymbolUis)" DestinationFiles="@(PackageSymbolUis->'$(OutputPath)/SymbolUis/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(PackageSourceCode)" DestinationFiles="@(PackageSourceCode->'$(OutputPath)/SourceCode/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CreatePackageInfo" AfterTargets="AfterBuild">
+    <PropertyGroup>
+      <OperatorPackageInfoJson>{
+        "HomeGuid": "$(HomeGuid)",
+        "PackageId": "$(PackageId)",
+        "RootNamespace": "$(RootNamespace)",
+        "AssemblyFileName": "$(RootNamespace)",
+        "Version": "$(VersionPrefix)",
+        "EditorVersion": "$(EditorVersion)",
+        "IsEditorOnly": "$(IsEditorOnly)",
+        "OperatorPackages": [
+        ]
+        }</OperatorPackageInfoJson>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(OutputPath)/OperatorPackage.json" Lines="$(OperatorPackageInfoJson)" Overwrite="True" Encoding="UTF-8" />
+  </Target>
+</Project>
