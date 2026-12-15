@@ -8,6 +8,14 @@
       "size": 417582,
       "sha256": "2003dc0b69318047ae8982bf1c23651b4cc7248b5fbd076865f9ee61f4fd5b48",
       "published": "2026-12-01"
+    },
+    {
+      "version": "1.0.1",
+      "minTixlVersion": "4.5.0.0",
+      "url": "https://github.com/banidu-512/tixl-extensions-banidu/releases/download/DepthAnything-v1.0.1/banidu.DepthAnything.1.0.1.nupkg",
+      "size": 417594,
+      "sha256": "4eb7856f004bbd28c26f908283b2430e425ca40b74e7b9de8fb9c9d2dabdc77d",
+      "published": "2026-12-15"
     }
   ]
 }

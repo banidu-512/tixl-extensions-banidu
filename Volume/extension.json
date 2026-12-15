@@ -8,6 +8,14 @@
       "size": 206518,
       "sha256": "90f40b5d25bfb8ca1d8d91ba91b6d73c88655724365f82cada2c17d3b3dc7650",
       "published": "2026-12-01"
+    },
+    {
+      "version": "1.0.1",
+      "minTixlVersion": "4.5.0.0",
+      "url": "https://github.com/banidu-512/tixl-extensions-banidu/releases/download/Volume-v1.0.1/banidu.Volume.1.0.1.nupkg",
+      "size": 206752,
+      "sha256": "48808a83dae5804755c74a05a2d3fe40859c6fb375498abb7d67224363f1a5d7",
+      "published": "2026-12-15"
     }
   ]
 }

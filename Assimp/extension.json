@@ -8,6 +8,14 @@
       "size": 68618,
       "sha256": "8820eb8d607e560daaa75c74f71ac95ef7215613003981b22f46d92dd21c38ce",
       "published": "2026-12-01"
+    },
+    {
+      "version": "1.1.1",
+      "minTixlVersion": "4.5.0.0",
+      "url": "https://github.com/banidu-512/tixl-extensions-banidu/releases/download/Assimp-v1.1.1/banidu.Assimp.1.1.1.nupkg",
+      "size": 77181,
+      "sha256": "d73b8eee44630ee5f8296fc833f1334976d0b396290b7dead46d2fc7c28b6f9f",
+      "published": "2026-12-15"
     }
   ]
 }

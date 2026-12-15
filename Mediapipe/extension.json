@@ -8,6 +8,14 @@
       "size": 109074011,
       "sha256": "ea22b632f98e68be35bb6d75999a4cb07b525a077cc7ccec54f7f61809b7202e",
       "published": "2026-12-01"
+    },
+    {
+      "version": "1.0.6",
+      "minTixlVersion": "4.5.0.0",
+      "url": "https://github.com/banidu-512/tixl-extensions-banidu/releases/download/Mediapipe-v1.0.6/banidu.Mediapipe.1.0.6.nupkg",
+      "size": 109074020,
+      "sha256": "2155f24ed2245a3b89f818b82550e854e671ebd877391ef67a8cd4c03d395c90",
+      "published": "2026-12-15"
     }
   ]
 }

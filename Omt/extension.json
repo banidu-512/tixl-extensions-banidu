@@ -8,6 +8,14 @@
       "size": 986931,
       "sha256": "1ea2508317fb33b4c146848d41feca5134ba3f18dc19d871120eb72451f9c91d",
       "published": "2026-12-01"
+    },
+    {
+      "version": "1.0.1",
+      "minTixlVersion": "4.5.0.0",
+      "url": "https://github.com/banidu-512/tixl-extensions-banidu/releases/download/Omt-v1.0.1/banidu.Omt.1.0.1.nupkg",
+      "size": 986943,
+      "sha256": "0c3c065290c32820410450f697ffa30557687de3598867b1ee918cf119f1c47d",
+      "published": "2026-12-15"
     }
   ]
 }
